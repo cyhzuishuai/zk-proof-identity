@@ -1,0 +1,34 @@
+{
+  "name": "zk-identity-auth",
+  "version": "0.1.0",
+  "description": "基于 zk-SNARKs 的轻量化身份认证协议（无后端 MVP）",
+  "scripts": {
+    "circuit:compile": "ts-node scripts/compile-circuit.ts",
+    "circuit:setup": "ts-node scripts/setup-groth16.ts",
+    "circuit:export-verifier": "ts-node scripts/export-verifier.ts",
+    "circuit:all": "npm run circuit:compile && npm run circuit:setup && npm run circuit:export-verifier",
+    "proof:generate": "ts-node scripts/generate-proof.ts",
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
+    "demo": "hardhat run scripts/register-and-auth.ts --network hardhat",
+    "demo:full": "npm run circuit:all && npm run compile && npm run demo",
+    "test:proof": "hardhat test test/proof.test.ts",
+    "frontend:sync": "ts-node scripts/sync-frontend-assets.ts",
+    "frontend:install": "cd frontend && npm install",
+    "frontend:dev": "npm run frontend:sync && cd frontend && npm run dev"
+  },
+  "dependencies": {
+    "poseidon-solidity": "^0.0.5"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@types/node": "^20.14.0",
+    "circomlib": "^2.0.5",
+    "circomlibjs": "^0.1.7",
+    "hardhat": "^2.22.0",
+    "snarkjs": "^0.7.5",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.5.0"
+  }
+}
