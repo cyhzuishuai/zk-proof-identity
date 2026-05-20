@@ -19,45 +19,47 @@ function main() {
   }
 
   console.log("同步 ZK 资源到 frontend/public/zk/ ...");
-  copyFile(PATHS.wasm, path.join(ZK_PUBLIC, "identity_auth.wasm"));
-  copyFile(PATHS.zkeyFinal, path.join(ZK_PUBLIC, "identity_auth_final.zkey"));
+  copyFile(PATHS.wasm, path.join(ZK_PUBLIC, "age_over_18.wasm"));
+  copyFile(PATHS.zkeyFinal, path.join(ZK_PUBLIC, "age_over_18_final.zkey"));
 
-  const authArtifact = path.join(
+  const cvArtifact = path.join(
     ROOT,
     "artifacts",
     "contracts",
-    "IdentityAuth.sol",
-    "IdentityAuth.json"
+    "CredentialVerifier.sol",
+    "CredentialVerifier.json"
   );
-  if (!fs.existsSync(authArtifact)) {
-    console.error("缺少 IdentityAuth artifact，请先运行: npm run compile");
-    process.exit(1);
+  if (fs.existsSync(cvArtifact)) {
+    fs.mkdirSync(ABI_OUT, { recursive: true });
+    const cvAbi = JSON.parse(fs.readFileSync(cvArtifact, "utf8"));
+    fs.writeFileSync(
+      path.join(ABI_OUT, "CredentialVerifier.json"),
+      JSON.stringify(cvAbi.abi, null, 2)
+    );
+    console.log("  ", "frontend/src/abi/CredentialVerifier.json");
   }
 
-  const artifact = JSON.parse(fs.readFileSync(authArtifact, "utf8"));
-  fs.mkdirSync(ABI_OUT, { recursive: true });
-  fs.writeFileSync(
-    path.join(ABI_OUT, "IdentityAuth.json"),
-    JSON.stringify(artifact.abi, null, 2)
-  );
-  console.log("  ", "frontend/src/abi/IdentityAuth.json");
-
-  const deploymentsLocal = path.join(ROOT, "deployments.local.json");
   const deploymentsOut = path.join(FRONTEND, "public", "deployments.json");
-  if (fs.existsSync(deploymentsLocal)) {
-    copyFile(deploymentsLocal, deploymentsOut);
+  if (fs.existsSync(PATHS.deployments)) {
+    copyFile(PATHS.deployments, deploymentsOut);
   } else {
-    const placeholder = {
-      network: "localhost",
-      identityAuth: "",
-      hint: "先运行: npx hardhat node && npm run deploy:local",
-    };
     fs.mkdirSync(path.dirname(deploymentsOut), { recursive: true });
-    fs.writeFileSync(deploymentsOut, JSON.stringify(placeholder, null, 2));
-    console.log("  ", "frontend/public/deployments.json (占位，待部署)");
+    fs.writeFileSync(
+      deploymentsOut,
+      JSON.stringify(
+        {
+          network: "localhost",
+          credentialVerifier: "",
+          hint: "先运行: npx hardhat node && npm run deploy:local",
+        },
+        null,
+        2
+      )
+    );
+    console.log("  ", "frontend/public/deployments.json (占位)");
   }
 
-  console.log("\n完成。可执行: cd frontend && npm run dev");
+  console.log("\n完成。验证端: npm run verify:dev (:5174)");
 }
 
 main();

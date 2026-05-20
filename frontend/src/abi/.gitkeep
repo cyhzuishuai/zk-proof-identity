@@ -1,1 +1,1 @@
-# IdentityAuth.json 由根目录 npm run frontend:sync 生成
+# CredentialVerifier.json 由 npm run frontend:sync 生成

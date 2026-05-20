@@ -1,76 +1,51 @@
-# 基于 zk-SNARKs 的轻量化身份认证协议
+# 基于 zk-SNARKs 的链上身份认证
 
-**无后端 MVP**：链下生成证明 + 链上验证；`nonce` 由 `IdentityAuth.requestNonce()` 发放。
+链下签发凭证 → 本地 Groth16 证明 → 链上 `CredentialVerifier` 验证。
 
-## 前置依赖
+## 服务划分
 
-1. **Node.js** 18+
-2. **Circom 2**（需单独安装）：https://docs.circom.io/getting-started/installation/
+| 服务 | 目录 | 端口 | 职责 |
+|------|------|------|------|
+| **Auth API（Go）** | `auth-service/` | 8080 | 注册/登录、审核、**凭证签发**、nonce、链上监听 |
+| 签发中心 | `frontend-issuer/` | 5173 | 提交身份材料、模拟审核 |
+| 验证门户 | `frontend/` | 5174 | 导入凭证包、链上 zk 验证 |
 
-```bash
-# 示例（需 Rust）
-cargo install --git https://github.com/iden3/circom circom
-```
-
-## 快速开始
+## 快速启动
 
 ```bash
-npm install
+# 1. 配置 MySQL（本地，不用 Docker）
+cp auth-service/.env.example auth-service/.env
+# 编辑 MYSQL_PASSWORD 等
 
-# 1. 编译电路 → Groth16 setup → 导出 Verifier.sol
-npm run circuit:all
+# 2. 建表（库已存在时）
+npm run db:migrate
 
-# 2. 编译合约
-npm run compile
+# 3. Go 依赖（首次）
+npm run auth:install
 
-# 3. 端到端演示（Hardhat 内置链）
-npm run demo
+# 4. 启动后端
+npm run auth:dev                 # :8080
 
-# 4. 合约测试
-npm test
+# 5. 双前端（各开终端）
+npm run issuer:dev               # :5173
+npm run verify:dev               # :5174
 ```
 
-## 无后端流程
+链上验证还需：`npx hardhat node` + `npm run deploy:local`，并将 `auth-service/.env` 中 `SKIP_CHAIN_LISTENER=false`。
 
-| 步骤 | 位置 | 动作 |
-|------|------|------|
-| 注册 | 链下 | `secret` + `salt` → `commitment = Poseidon(secret, salt)` |
-| 注册 | 链上 | `register(commitment)` |
-| 认证 | 链上 | `requestNonce()` 获取挑战值 |
-| 认证 | 链下 | 用 `nonce` 生成 Groth16 proof |
-| 认证 | 链上 | `authenticate(proof, publicSignals, nonce)` |
-
-敏感数据 `secret`、`salt` 永不离开本地。
-
-链上会校验 `sessionHash == Poseidon(commitment, nonce)`（`poseidon-solidity`），与电路约束一致。
-
-## 前端演示（可选）
-
-```bash
-# 终端 1：本地区块链
-npx hardhat node
-
-# 终端 2：部署并同步 wasm/zkey/合约地址
-npm run deploy:local
-npm run frontend:sync
-
-# 终端 3：前端
-npm run frontend:install
-npm run frontend:dev
-```
-
-浏览器打开 http://localhost:5173 ，MetaMask 使用 Hardhat 链（chainId 31337）。详见 `frontend/README.md`。
-
-## 目录说明
-
-见 `.cursor/system-architecture.md` 与 `.cursor/implementation-steps.md`。
-
-## 脚本
+## 主要命令
 
 | 命令 | 说明 |
 |------|------|
-| `npm run circuit:compile` | 编译 Circom |
-| `npm run circuit:setup` | Groth16 trusted setup |
-| `npm run circuit:export-verifier` | 生成 `contracts/Verifier.sol` |
-| `npm run proof:generate` | 本地生成并验证 proof |
-| `npm run demo` | 注册 + 认证 + 重放失败演示 |
+| `npm run auth:dev` | Go 后端 (:8080) |
+| `npm run auth:install` | `go mod download && go mod tidy` |
+| `npm run db:migrate` | 执行 MySQL 表迁移 |
+| `npm run issuer:dev` | 签发前端 (:5173) |
+| `npm run verify:dev` | 验证前端 (:5174) |
+| `npm run deploy:local` | 部署 v2 合约到 localhost |
+| `npm run fund -- 0x地址` | Hardhat #0 向地址转 **1 ETH**（需 `hardhat node`） |
+
+## 端到端流程
+
+1. **5173** 注册 → 提交年龄材料 → 审核通过 → 下载凭证包  
+2. **5174** 导入凭证包 + 密码 → 连接钱包链上验证

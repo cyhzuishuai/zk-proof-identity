@@ -4,6 +4,8 @@ interface ImportMetaEnv {
   readonly VITE_RPC_URL?: string;
   readonly VITE_AUTH_ADDRESS?: string;
   readonly VITE_CHAIN_ID?: string;
+  readonly VITE_AUTH_API_URL?: string;
+  readonly VITE_ISSUER_PORTAL_URL?: string;
 }
 
 interface ImportMeta {

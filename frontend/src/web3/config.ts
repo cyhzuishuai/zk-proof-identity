@@ -11,16 +11,28 @@ export const HARDHAT_NETWORK = {
 
 export interface Deployments {
   network?: string;
+  credentialVerifier?: string;
+  ageVerifier?: string;
+  issuerRegistry?: string;
+  poseidon?: string;
+  issuerPublicKeyHash?: string;
+  /** @deprecated v1 */
   identityAuth?: string;
   hint?: string;
 }
 
 export async function loadDeployments(): Promise<Deployments> {
-  const envAddr = import.meta.env.VITE_AUTH_ADDRESS;
+  const envAddr = import.meta.env.VITE_CREDENTIAL_VERIFIER;
   if (envAddr) {
-    return { network: "env", identityAuth: envAddr };
+    return { network: "env", credentialVerifier: envAddr };
   }
   const res = await fetch("/deployments.json");
   if (!res.ok) throw new Error("无法加载 deployments.json");
-  return res.json() as Promise<Deployments>;
+  const data = (await res.json()) as Deployments;
+  if (!data.credentialVerifier && data.identityAuth) {
+    throw new Error(
+      "deployments.json 为 v1 格式，请运行: npx hardhat node && npm run deploy:local && npm run verify:sync"
+    );
+  }
+  return data;
 }

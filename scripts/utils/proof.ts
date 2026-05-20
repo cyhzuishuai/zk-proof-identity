@@ -1,95 +1,84 @@
 import fs from "fs";
-import path from "path";
 import * as snarkjs from "snarkjs";
-import { PATHS } from "../constants";
 import {
-  computeCommitment,
-  computeSessionHash,
-  toBigInt,
-} from "./poseidon";
+  computeIssuerPublicKeyHash,
+  computeNullifierHash,
+  computeNonceHash,
+} from "../../shared/credential-crypto";
+import {
+  CredentialType,
+  DEFAULT_ACTION_ID,
+  DEFAULT_APP_ID,
+} from "../../shared/credential-types";
+import { PATHS } from "../constants";
 
-export interface CircuitInput {
-  secret: string;
-  salt: string;
-  nonce: string;
-  commitment: string;
-  sessionHash: string;
+export interface AgeCredentialInput {
+  secret: bigint;
+  birthDate: bigint;
+  credentialId: bigint;
+  salt: bigint;
+  issuerId: bigint;
+  issuedAt: bigint;
+  expiresAt: bigint;
+  userCommitment: bigint;
+  credentialHash: bigint;
+  issuerPublicKeyHash: bigint;
+  nonce: bigint;
+  adultThresholdDate: bigint;
 }
 
-export interface ProofPackage {
-  proof: snarkjs.Groth16Proof;
-  publicSignals: string[];
-}
+export async function buildAgeCircuitInput(
+  cred: AgeCredentialInput
+): Promise<Record<string, string>> {
+  const nullifierHash = await computeNullifierHash(
+    cred.secret,
+    DEFAULT_APP_ID,
+    DEFAULT_ACTION_ID,
+    CredentialType.AGE_OVER_18
+  );
+  const nonceHash = await computeNonceHash(cred.nonce);
 
-export async function buildCircuitInput(
-  secret: bigint,
-  salt: bigint,
-  nonce: bigint
-): Promise<CircuitInput> {
-  const commitment = await computeCommitment(secret, salt);
-  const sessionHash = await computeSessionHash(toBigInt(commitment), nonce);
   return {
-    secret: secret.toString(),
-    salt: salt.toString(),
-    nonce: nonce.toString(),
-    commitment,
-    sessionHash,
+    secret: cred.secret.toString(),
+    birthDate: cred.birthDate.toString(),
+    credentialId: cred.credentialId.toString(),
+    salt: cred.salt.toString(),
+    issuerId: cred.issuerId.toString(),
+    issuedAt: cred.issuedAt.toString(),
+    expiresAt: cred.expiresAt.toString(),
+    nonce: cred.nonce.toString(),
+    appId: DEFAULT_APP_ID.toString(),
+    actionId: DEFAULT_ACTION_ID.toString(),
+    userCommitment: cred.userCommitment.toString(),
+    nullifierHash: nullifierHash.toString(),
+    credentialType: String(CredentialType.AGE_OVER_18),
+    issuerPublicKeyHash: cred.issuerPublicKeyHash.toString(),
+    nonceHash: nonceHash.toString(),
+    credentialHash: cred.credentialHash.toString(),
+    adultThresholdDate: cred.adultThresholdDate.toString(),
   };
 }
 
-export async function generateGroth16Proof(
-  input: CircuitInput
-): Promise<ProofPackage> {
-  if (!fs.existsSync(PATHS.wasm) || !fs.existsSync(PATHS.zkeyFinal)) {
-    throw new Error(
-      "缺少 wasm 或 zkey，请先运行: npm run circuit:all"
-    );
-  }
-
-  const startWitness = Date.now();
-  const { proof, publicSignals } = await snarkjs.groth16.fullProve(
-    input,
-    PATHS.wasm,
-    PATHS.zkeyFinal
-  );
-  const witnessMs = Date.now() - startWitness;
-
-  console.log(`  witness + proof 耗时: ${witnessMs} ms`);
-  return { proof, publicSignals };
-}
-
-export async function verifyGroth16ProofLocally(
-  proof: snarkjs.Groth16Proof,
-  publicSignals: string[]
-): Promise<boolean> {
-  const vkey = JSON.parse(fs.readFileSync(PATHS.vkey, "utf8"));
-  return snarkjs.groth16.verify(vkey, publicSignals, proof);
-}
-
-/** 将 snarkjs proof 转为合约 calldata 格式 */
 export function proofToCalldata(proof: snarkjs.Groth16Proof) {
   return {
-    a: [proof.pi_a[0], proof.pi_a[1]] as [bigint, bigint],
+    a: [BigInt(proof.pi_a[0]), BigInt(proof.pi_a[1])] as [bigint, bigint],
     b: [
-      [proof.pi_b[0][1], proof.pi_b[0][0]],
-      [proof.pi_b[1][1], proof.pi_b[1][0]],
+      [BigInt(proof.pi_b[0][1]), BigInt(proof.pi_b[0][0])],
+      [BigInt(proof.pi_b[1][1]), BigInt(proof.pi_b[1][0])],
     ] as [[bigint, bigint], [bigint, bigint]],
-    c: [proof.pi_c[0], proof.pi_c[1]] as [bigint, bigint],
+    c: [BigInt(proof.pi_c[0]), BigInt(proof.pi_c[1])] as [bigint, bigint],
   };
 }
 
-export function saveProofArtifacts(
-  dir: string,
-  label: string,
-  pkg: ProofPackage
-): void {
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(dir, `${label}.proof.json`),
-    JSON.stringify(pkg.proof, null, 2)
-  );
-  fs.writeFileSync(
-    path.join(dir, `${label}.public.json`),
-    JSON.stringify(pkg.publicSignals, null, 2)
-  );
+export async function generateAgeProof(input: Record<string, string>) {
+  if (!fs.existsSync(PATHS.wasm) || !fs.existsSync(PATHS.zkeyFinal)) {
+    throw new Error("缺少 wasm/zkey，请运行 npm run circuit:all");
+  }
+  return snarkjs.groth16.fullProve(input, PATHS.wasm, PATHS.zkeyFinal);
+}
+
+export async function resolveIssuerPublicKeyHash(
+  issuerId: bigint
+): Promise<bigint> {
+  return computeIssuerPublicKeyHash(issuerId);
 }

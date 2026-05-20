@@ -1,22 +1,31 @@
 {
   "name": "zk-identity-auth",
-  "version": "0.1.0",
-  "description": "基于 zk-SNARKs 的轻量化身份认证协议（无后端 MVP）",
+  "version": "0.2.0",
+  "description": "基于 zk-SNARKs 的链上可验证身份认证（年龄凭证 MVP）",
   "scripts": {
     "circuit:compile": "ts-node scripts/compile-circuit.ts",
     "circuit:setup": "ts-node scripts/setup-groth16.ts",
     "circuit:export-verifier": "ts-node scripts/export-verifier.ts",
     "circuit:all": "npm run circuit:compile && npm run circuit:setup && npm run circuit:export-verifier",
-    "proof:generate": "ts-node scripts/generate-proof.ts",
     "compile": "hardhat compile",
     "test": "hardhat test",
     "deploy:local": "hardhat run scripts/deploy.ts --network localhost",
-    "demo": "hardhat run scripts/register-and-auth.ts --network hardhat",
+    "fund": "ts-node scripts/fund-eth.ts",
+    "demo": "hardhat run scripts/demo.ts --network hardhat",
     "demo:full": "npm run circuit:all && npm run compile && npm run demo",
-    "test:proof": "hardhat test test/proof.test.ts",
+    "test:age-flow": "hardhat run scripts/test-age-credential.ts --network hardhat",
     "frontend:sync": "ts-node scripts/sync-frontend-assets.ts",
     "frontend:install": "cd frontend && npm install",
-    "frontend:dev": "npm run frontend:sync && cd frontend && npm run dev"
+    "frontend:dev": "npm run verify:dev",
+    "issuer:install": "cd frontend-issuer && npm install",
+    "issuer:dev": "cd frontend-issuer && npm run dev",
+    "verify:sync": "ts-node scripts/sync-frontend-assets.ts",
+    "verify:dev": "npm run verify:sync && cd frontend && npm run dev",
+    "verify:install": "cd frontend && npm install",
+    "auth:install": "cd auth-service && go mod download && go mod tidy",
+    "auth:dev": "bash scripts/run-auth.sh",
+    "db:init": "bash scripts/init-mysql.sh",
+    "db:migrate": "bash scripts/migrate-mysql.sh"
   },
   "dependencies": {
     "poseidon-solidity": "^0.0.5"

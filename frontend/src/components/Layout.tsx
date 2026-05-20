@@ -1,5 +1,8 @@
 import { Link, Outlet, useLocation } from "react-router-dom";
 
+const ISSUER_PORTAL =
+  import.meta.env.VITE_ISSUER_PORTAL_URL ?? "http://127.0.0.1:5173";
+
 export function Layout() {
   const { pathname } = useLocation();
 
@@ -7,18 +10,13 @@ export function Layout() {
     <div className="layout">
       <header className="header">
         <div className="brand">
-          <span className="brand-mark">zk</span>
-          <span>轻量化身份认证</span>
+          <span className="brand-mark verify">验证</span>
+          <span>链上认证门户</span>
+          <span className="port-tag">:5174</span>
         </div>
         <nav className="nav">
-          <Link
-            to="/register"
-            className={pathname === "/register" ? "active" : ""}
-          >
-            注册
-          </Link>
-          <Link to="/login" className={pathname === "/login" ? "active" : ""}>
-            登录
+          <Link to="/age" className={pathname === "/age" ? "active" : ""}>
+            年龄凭证验证
           </Link>
         </nav>
       </header>
@@ -26,7 +24,11 @@ export function Layout() {
         <Outlet />
       </main>
       <footer className="footer">
-        secret / salt 仅存浏览器本地，不上传服务器或合约。
+        凭证签发请前往{" "}
+        <a href={ISSUER_PORTAL} target="_blank" rel="noreferrer">
+          签发中心 ({ISSUER_PORTAL.replace("http://", "")})
+        </a>
+        。本站点仅做 zk proof 与链上验证。
       </footer>
     </div>
   );

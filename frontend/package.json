@@ -1,5 +1,5 @@
 {
-  "name": "zk-identity-frontend",
+  "name": "zk-identity-verify-portal",
   "private": true,
   "version": "0.1.0",
   "type": "module",

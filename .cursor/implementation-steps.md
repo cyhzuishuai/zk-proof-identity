@@ -1,200 +1,199 @@
-# 实现步骤流程文档
+# 实现步骤（v3 — 手机号账户 + Go 审核 + zk 链上认证）
 
-> 依据 [system-architecture.md](./system-architecture.md) 梳理的开发任务与执行顺序。  
-> 目标：完成论文实验原型（链下生成证明 + 链上验证证明），支撑「协议实现」与「测试分析」章节。
+> 依据 [.cursor/zk_identity_architecture.md](./zk_identity_architecture.md) v3。
 
----
+## 一、架构对照
 
-## 一、任务总览
+| 模块 | 架构章节 | 本仓库路径 | 状态 |
+|------|----------|------------|------|
+| 共享 KDF / 凭证 | §4、§7 | `shared/` | ✅ |
+| 用户 / 审核 API | §7、§9、§17 | `auth-service/`（Go + MySQL） | ✅ |
+| Issuer / 链监听 | §7.5、§8 | `issuer-service/`（Node，内网 :3001） | Issuer 签名 ✅ |
+| zk 证明 | §5 | `circuits/`、`scripts/` | 年龄电路 ✅ |
+| 链上验证 | §6 | `contracts/` | ✅ |
+| 前端 DApp | §16 | `frontend-issuer/` (:5173) + `frontend/` (:5174) | 签发/验证分离 ✅ |
 
-| 阶段 | 模块 | 优先级 | 说明 |
-|------|------|--------|------|
-| P0 | 零知识电路 | 必须 | `identity_auth.circom` + Poseidon 约束 |
-| P0 | 可信设置与证明工具链 | 必须 | SnarkJS 编译、setup、生成/验证 proof |
-| P0 | 智能合约 | 必须 | `Verifier.sol`（导出）+ `IdentityAuth.sol` |
-| P0 | 脚本与测试 | 必须 | 部署、注册、认证、防重放、性能统计 |
-| P1 | 前端演示 | 可选 | React 页面串联注册/登录流程 |
-| P2 | 后端辅助 | 可选 | nonce 发放、日志、实验统计，非可信中心 |
+**双后端分工**
 
-**MVP 完成标准**（架构文档 §18）：电路 + proof 脚本 + 本地验证 + Verifier + IdentityAuth + 注册/认证/重放失败 三类测试。
+```text
+Frontend ──JWT──> Auth API (Go:8080, MySQL) ──internal──> Issuer API (Node:3001)
+Frontend ──wallet──> CredentialVerifier (链上)
+Issuer API ──listen──> CredentialVerified → DB
+```
 
 ---
 
 ## 二、分阶段步骤
 
-### 阶段 0：环境与项目骨架
+### 阶段 0：共享层（密码 → secret）
 
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 0.1 | 初始化 Node 项目，安装 circom、snarkjs、hardhat、ethers 等依赖 | `package.json`、`hardhat.config.ts` | `npx hardhat compile` 可运行 |
-| 0.2 | 按架构文档创建目录结构 | `circuits/`、`build/`、`zkey/`、`contracts/`、`scripts/`、`test/` | 目录与架构 §5 一致 |
-| 0.3 | 准备 Powers of Tau（或复用已有 `pot12_final.ptau`） | ptau 文件路径配置 | setup 脚本可引用 |
+| 步骤 | 任务 | 产出 | 验收 |
+|------|------|------|------|
+| 0.1 | `deriveSecret(phone, password)` | `shared/secret-kdf.ts` | 与 Go 侧单测向量一致 |
+| 0.2 | 导出 `computeUserCommitment` 复用 | 注册页调用 | 同 phone+password 恒得同一 commitment |
+| 0.3 | 文档 | 架构 §4.5.2 | — |
 
----
-
-### 阶段 1：零知识电路（P0）
-
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 1.1 | 编写 `circuits/identity_auth.circom` | 电路源文件 | 含 Poseidon(secret, salt) === commitment |
-| 1.2 | 实现 session 绑定约束 | 同上 | `sessionHash = Poseidon(commitment, nonce)` 且 **nonce 进入电路约束** |
-| 1.3 | 明确 public / private 输入 | `input.example.json` | public: `commitment`, `sessionHash`；private: `secret`, `salt`, `nonce` |
-| 1.4 | 固定测试向量验证 Poseidon | 单元测试或脚本 | 相同输入得到稳定 commitment / sessionHash |
-
-**注意**：若 nonce 仅出现在合约参数而未进入电路，无法真正防重放（架构 §8.3、§10）。
+**KDF 约定**：`secret = BigInt(SHA256(phone + "\0" + password)) mod FIELD_MODULUS`（31 字节有效域）。
 
 ---
 
-### 阶段 2：电路编译与可信设置（P0）
+### 阶段 1：Go Auth Service + MySQL（P0）
 
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 2.1 | 实现 `scripts/compile-circuit.ts` | `build/identity_auth.r1cs`、`build/identity_auth.wasm` | 编译无错误 |
-| 2.2 | 实现 `scripts/setup-groth16.ts` | `zkey/identity_auth_final.zkey`、`zkey/verification_key.json` | Groth16 trusted setup 完成 |
-| 2.3 | 实现 `scripts/generate-proof.ts` | proof + publicSignals JSON | 本地 `snarkjs groth16 verify` 通过 |
-| 2.4 | 实现 `scripts/export-verifier.ts` | `contracts/Verifier.sol` | **由 SnarkJS 自动生成，不手写** |
+| 步骤 | 任务 | 产出 | 验收 |
+|------|------|------|------|
+| 1.1 | 脚手架 | `auth-service/cmd/server`、`go.mod` | `go run` 启动 |
+| 1.2 | MySQL 迁移 | `migrations/001_init.sql` | users / identity_applications / credentials |
+| 1.3 | 注册 / 登录 | `POST /api/v1/auth/register|login` | bcrypt + JWT |
+| 1.4 | JWT 中间件 | `GET /api/v1/auth/me` | 401 未登录 |
+| 1.5 | 提交申请 | `POST /api/v1/applications` | 写入 PENDING |
+| 1.6 | 模拟审核 | goroutine + sleep + 规则 | 年龄 birthDate 校验 |
+| 1.7 | Issuer 客户端 | `internal/service/issuer_client.go` | 调 Node internal issue |
+| 1.8 | 轮询接口 | `GET /api/v1/applications/:id` | 返回 status + credential |
 
----
-
-### 阶段 3：智能合约（P0）
-
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 3.1 | 确认 `Verifier.sol` 与当前 vk 一致 | 自动导出合约 | `verifyProof` 接口与 SnarkJS 导出一致 |
-| 3.2 | 编写 `contracts/IdentityAuth.sol` | 业务合约 | 含 `register`、`authenticate`、事件、状态变量 |
-| 3.3 | 实现 `register(uint256 commitment)` | 注册逻辑 | `msg.sender => commitment`，不存 secret/salt |
-| 3.4 | 实现 `authenticate(...)` | 认证逻辑 | 校验注册、nonce 未使用、commitment 一致、调用 Verifier |
-| 3.5 | 认证成功后标记 `usedNonces[nonceHash] = true` | 防重放 | 同一 nonce 第二次认证 revert |
-| 3.6 | 实现 `scripts/deploy.ts` | 部署地址记录 | Verifier → IdentityAuth 注入 verifier 地址 |
-
-**IdentityAuth 核心检查顺序**（架构 §9.2）：
-
-1. 用户已注册  
-2. nonce 未使用  
-3. publicSignals 中 commitment 与链上一致  
-4. Verifier.verifyProof 通过  
-5. 标记 nonce 已使用并 emit 事件  
-
----
-
-### 阶段 4：端到端脚本与测试（P0）
-
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 4.1 | `scripts/register-and-auth.ts` | 完整演示脚本 | 注册 → 取 nonce → 生成 proof → 链上认证成功 |
-| 4.2 | `test/identity-auth.contract.test.ts` | 功能测试 | 注册、正确 proof、错误 secret/salt、未注册用户 |
-| 4.3 | `test/replay-attack.test.ts` | 安全测试 | 旧 proof 复用失败、已用 nonce 失败、篡改 proof/publicSignals 失败 |
-| 4.4 | `test/proof.test.ts` 或性能脚本 | 性能数据 | witness 时间、proof 时间、proof 大小、验证 Gas |
-
----
-
-### 阶段 5：性能与论文材料（P0）
-
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 5.1 | 统计并记录性能指标 | `docs/experiments.md` 或表格 | 架构 §12.3 所列 7 项指标均有数据 |
-| 5.2 | 编写协议说明 | `docs/protocol-design.md` | 与电路、合约变量命名一致（架构 §16） |
-| 5.3 | 编写实现说明 | `docs/implementation.md` | 对应部署与运行步骤 |
-
----
-
-### 阶段 6：前端演示（P1，可选）
-
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 6.1 | 初始化 `frontend/`（React + Vite + TS） | 项目骨架 | ✅ `npm run frontend:dev` |
-| 6.2 | `src/zk/` 封装 witness + proof 生成 | 调用 wasm + zkey | ✅ SnarkJS `fullProve` |
-| 6.3 | `src/web3/` 连接钱包与合约 | ethers | ✅ MetaMask + Hardhat |
-| 6.4 | 注册页：输入 → 本地算 commitment → 调合约 register | 页面流程 | ✅ `/register` |
-| 6.5 | 登录页：获取 nonce → 本地 proof → 提交 authenticate | 页面流程 | ✅ `/login` |
-
----
-
-### 阶段 7：后端辅助（P2，可选）
-
-| 步骤 | 任务 | 产出 | 验收标准 |
-|------|------|------|----------|
-| 7.1 | 评估是否需要后端（见 [user-interaction-flow.md](./user-interaction-flow.md) §4） | 决策记录 | MVP 可跳过 |
-| 7.2 | 若实现：`POST /register` 仅记录「某地址已注册」元数据 | Go API | **不存 secret/salt** |
-| 7.3 | 若实现：`GET /challenge` 或 `POST /login/challenge` 返回 nonce | nonce 服务 | 前端/脚本用 nonce 生成 proof |
-| 7.4 | 认证日志与实验统计接口 | SQLite/PostgreSQL 可选 | 供论文性能章节引用 |
-
----
-
-## 三、推荐执行顺序（与架构 §17 对齐）
+**环境变量**
 
 ```text
-1.  最小 Circom 电路 + Poseidon 固定输入测试
-2.  编译电路 → r1cs / wasm
-3.  Groth16 trusted setup → zkey / vk
-4.  本地 generate proof + snarkjs verify
-5.  export Verifier.sol
-6.  IdentityAuth.sol + Hardhat 单元测试
-7.  deploy 脚本
-8.  register 流程打通
-9.  authenticate + nonce 防重放
-10. 安全测试 + Gas/耗时统计
-11. （可选）前端
-12. （可选）后端
-13. 整理论文实验章节
+MYSQL_DSN=...
+JWT_SECRET=...
+ISSUER_BASE_URL=http://127.0.0.1:3001
+INTERNAL_TOKEN=...
+REVIEW_DELAY_MS=2500
+```
+
+**审核规则 MVP**
+
+| 类型 | 通过条件 |
+|------|----------|
+| AGE_OVER_18 | `birthDate <= adultThresholdDate()` |
+| STUDENT_IDENTITY | studentId 非空，enrollmentYear ∈ [2000, 今年] |
+| DRIVING_LICENSE | licenseStatus=VALID，licenseClass ∈ {C1,C2,B1,B2} |
+
+---
+
+### 阶段 2：Issuer API 改造（P0）
+
+| 步骤 | 任务 | 产出 | 验收 |
+|------|------|------|------|
+| 2.1 | 内部签发路由 | `POST /internal/credentials/issue` | X-Internal-Token 校验 |
+| 2.2 | 按类型分发 | age / student / driving issue 函数 | 年龄先通 |
+| 2.3 | 去掉公网 `/api/register` 随机 secret | 废弃或 410 | 注册走 Auth API |
+| 2.4 | user_id 关联 | credentials 写 user_commitment | 与 Auth 表一致 |
+
+---
+
+### 阶段 3：前端账户与材料提交（P0）
+
+| 步骤 | 任务 | 产出 | 验收 |
+|------|------|------|------|
+| 3.1 | API 客户端 + AuthContext | `frontend/src/api/`、`auth/` | token 持久化 |
+| 3.2 | RegisterPage / LoginPage | `/register`、`/login` | E2E 注册登录 |
+| 3.3 | ApplyCredentialPage | `/apply` 三 Tab 表单 | 字段对齐架构 §7.3 |
+| 3.4 | ApplicationStatusPage | `/apply/:id` | **Spinner** + 1.5s 轮询 |
+| 3.5 | 凭证存储 | `localStorage` 按类型存 credential | 刷新后仍在 |
+| 3.6 | 路由守卫 | PrivateRoute | 未登录跳 login |
+| 3.7 | Layout 导航 | 登录态显示申请/认证入口 | — |
+
+**转圈 UX**
+
+```text
+提交 → navigate(/apply/:id)
+PENDING → 全页 Spinner +「管理员正在审核…」
+APPROVED → 停止轮询，展示凭证有效期，按钮「去链上认证」
+REJECTED → 展示原因，「重新申请」
 ```
 
 ---
 
-## 四、依赖关系图
+### 阶段 4：链上认证联调（P0，已有基础）
 
-```mermaid
-flowchart TD
-    A[阶段0 环境] --> B[阶段1 电路]
-    B --> C[阶段2 编译与Setup]
-    C --> D[阶段3 合约]
-    C --> E[阶段4 脚本测试]
-    D --> E
-    E --> F[阶段5 性能与文档]
-    F --> G[阶段6 前端可选]
-    F --> H[阶段7 后端可选]
-    G --> I[端到端演示]
-    H --> I
-    E --> I[MVP 可交付]
+| 步骤 | 任务 | 产出 | 验收 |
+|------|------|------|------|
+| 4.1 | AgeVerifyPage 改造 | 从 localStorage 读 credential | 不再手填 birthDate |
+| 4.2 | 登录后 deriveSecret | 用 session 中 phone + 提示输入密码 或 secure 缓存 | proof 成功 |
+| 4.3 | challenge 代理（可选） | Auth 转发或前端直连 Issuer | nonce 正常 |
+| 4.4 | 端到端脚本更新 | `scripts/test-age-credential.ts` | 可保留链上部分 |
+| 4.5 | `npm run test:age-flow` | 全部通过并 exit 0 | ✅ 已有 |
+
+---
+
+### 阶段 5：学生 / 驾驶扩展（P2）
+
+| 步骤 | 任务 |
+|------|------|
+| 5.1 | `student_identity.circom`、`driving_license.circom` |
+| 5.2 | Issuer 签发 student / driving subject |
+| 5.3 | 前端 `/student`、`/driving` 认证页 |
+| 5.4 | Auth 审核规则细化 |
+
+---
+
+## 三、推荐执行顺序
+
+```text
+0. shared/secret-kdf.ts + Go 单测向量对齐
+1. auth-service 骨架 + MySQL 表 + register/login
+2. applications 提交 + 模拟审核 + 调 Issuer 签发（年龄）
+3. frontend 注册/登录/申请/转圈页
+4. AgeVerifyPage 接 localStorage credential
+5. demo 全链路人工走通
+6. （P2）学生/驾驶
 ```
 
 ---
 
-## 五、风险与检查清单
+## 四、检查清单
 
-开发过程中每完成一阶段应核对：
-
-- [ ] `secret`、`salt` 从未写入合约、数据库或日志  
-- [ ] 证明生成仅在链下/本地，未放入 Solidity  
-- [ ] 电路使用 Poseidon，非 SHA-256  
-- [ ] `nonce` 参与 `sessionHash` 电路约束  
-- [ ] `Verifier.sol` 来自 SnarkJS 导出，未手改  
-- [ ] publicSignals 中 commitment 与链上 `commitments[msg.sender]` 一致才通过  
-- [ ] 重复提交同一 proof / nonce 必须失败  
-- [ ] 变量命名与论文公式对应（s→secret, r→salt, C→commitment）
+- [ ] 手机号唯一；密码 bcrypt；**不存 secret 明文**
+- [ ] userCommitment 由客户端计算，服务端只存索引
+- [ ] 审核通过后 **删除** subject_payload 明文
+- [ ] 三类材料表单字段与 Issuer subject 结构一致
+- [ ] 转圈页在 PENDING 时持续轮询，终态停止
+- [ ] Issuer internal 接口不对公网暴露
+- [ ] nullifier / nonce 链上逻辑不变
+- [ ] `Verifier.sol` 仍由 snarkjs 导出
 
 ---
 
-## 六、交付物对照（架构 §19）
+## 五、当前进度
 
-| # | 交付物 | 对应阶段 |
-|---|--------|----------|
-| 1 | 电路文件 | 阶段 1 |
-| 2 | 证明生成脚本 | 阶段 2 |
-| 3 | zkey / vk | 阶段 2 |
-| 4 | Verifier.sol | 阶段 2–3 |
-| 5 | IdentityAuth.sol | 阶段 3 |
-| 6 | deploy 脚本 | 阶段 3 |
-| 7 | 注册与认证测试 | 阶段 4 |
-| 8 | 性能测试结果 | 阶段 5 |
-| 9 | 架构与流程文档 | `.cursor/` |
-| 10 | 论文设计/实现章节 | 阶段 5 整理 |
+| 阶段 | 状态 |
+|------|------|
+| zk 电路 + 合约 + 年龄 E2E 脚本 | ✅ |
+| Node Issuer 年龄签发 | ✅ |
+| 前端 `/age` 链上认证页 | ✅（验证门户 :5174） |
+| shared secret-kdf | ✅ |
+| auth-service Go + MySQL | ✅（代码就绪，需 MySQL） |
+| 前端注册/登录/申请/转圈 | ✅（签发端 :5173） |
+| Issuer internal API | ✅ |
+| 学生/驾驶 | ⬜ |
 
 ---
 
-## 七、当前仓库状态（2026-05）
+## 六、本地开发命令（目标态）
 
-- **已完成（MVP P0 + 前端 P1）**：电路、SnarkJS 工具链、合约、测试、文档、`frontend/`（注册/登录 + 浏览器内 proof）
-- **可选未做**：`backend/`（阶段 7）
+```bash
+# 本地 MySQL（见 auth-service/.env.example）
+cp auth-service/.env.example auth-service/.env
+npm run db:init
 
-**本地验证**：`npm run circuit:all && npm run compile && npm test && npm run demo`
+# Auth API
+npm run auth:dev
+
+# Issuer API
+npm run issuer-api:dev
+
+# 签发端 :5173
+npm run issuer:dev
+
+# 验证端 :5174
+npm run verify:dev
+
+# Auth API :8080
+npm run db:init && npm run auth:dev
+
+# 链 + 电路
+npm run circuit:all && npm run compile && npm run deploy:local
+npm run test:age-flow
+```
+
+**端口规划**：签发 `5173` · 验证 `5174` · Auth API `8080` · Issuer API `3001` · Hardhat `8545`

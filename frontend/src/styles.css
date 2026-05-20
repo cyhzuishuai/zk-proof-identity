@@ -54,6 +54,20 @@ body {
   font-size: 0.85rem;
 }
 
+.brand-mark.verify {
+  background: #2eb886;
+}
+
+.port-tag {
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.footer a {
+  color: var(--accent);
+}
+
 .nav {
   display: flex;
   gap: 0.5rem;

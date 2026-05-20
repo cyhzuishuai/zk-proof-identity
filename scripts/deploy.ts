@@ -1,7 +1,9 @@
 import fs from "fs";
 import path from "path";
 import { ethers } from "hardhat";
-import { ROOT } from "./constants";
+import { PATHS, ROOT } from "./constants";
+import { DEFAULT_ISSUER_ID } from "../shared/credential-types";
+import { computeIssuerPublicKeyHash } from "../shared/credential-crypto";
 
 async function main() {
   const [deployer] = await ethers.getSigners();
@@ -11,32 +13,40 @@ async function main() {
   const poseidon = await PoseidonT3.deploy();
   await poseidon.waitForDeployment();
   const poseidonAddr = await poseidon.getAddress();
-  console.log("PoseidonT3:", poseidonAddr);
 
-  const Verifier = await ethers.getContractFactory("Groth16Verifier");
+  const Verifier = await ethers.getContractFactory("AgeGroth16Verifier");
   const verifier = await Verifier.deploy();
   await verifier.waitForDeployment();
-  const verifierAddr = await verifier.getAddress();
-  console.log("Verifier:", verifierAddr);
 
-  const IdentityAuth = await ethers.getContractFactory("IdentityAuth", {
-    libraries: { PoseidonT3: poseidonAddr },
-  });
-  const auth = await IdentityAuth.deploy(verifierAddr);
-  await auth.waitForDeployment();
-  const authAddr = await auth.getAddress();
-  console.log("IdentityAuth:", authAddr);
+  const IssuerRegistry = await ethers.getContractFactory("IssuerRegistry");
+  const registry = await IssuerRegistry.deploy();
+  await registry.waitForDeployment();
+
+  const CredentialVerifier = await ethers.getContractFactory(
+    "CredentialVerifier",
+    { libraries: { PoseidonT3: poseidonAddr } }
+  );
+  const credentialVerifier = await CredentialVerifier.deploy(
+    await verifier.getAddress(),
+    await registry.getAddress()
+  );
+  await credentialVerifier.waitForDeployment();
+
+  const issuerHash = await computeIssuerPublicKeyHash(DEFAULT_ISSUER_ID);
+  await registry.addIssuer(ethers.zeroPadValue(ethers.toBeHex(issuerHash), 32));
 
   const out = {
     network: (await ethers.provider.getNetwork()).name,
     poseidon: poseidonAddr,
-    verifier: verifierAddr,
-    identityAuth: authAddr,
+    ageVerifier: await verifier.getAddress(),
+    issuerRegistry: await registry.getAddress(),
+    credentialVerifier: await credentialVerifier.getAddress(),
+    issuerPublicKeyHash: issuerHash.toString(),
     deployedAt: new Date().toISOString(),
   };
-  const outPath = path.join(ROOT, "deployments.local.json");
-  fs.writeFileSync(outPath, JSON.stringify(out, null, 2));
-  console.log("已写入:", outPath);
+
+  fs.writeFileSync(PATHS.deployments, JSON.stringify(out, null, 2));
+  console.log("已写入:", PATHS.deployments);
 
   const frontendDeploy = path.join(ROOT, "frontend", "public", "deployments.json");
   if (fs.existsSync(path.join(ROOT, "frontend"))) {
@@ -46,7 +56,9 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  console.error(e);
-  process.exit(1);
-});
+main()
+  .then(() => process.exit(0))
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });

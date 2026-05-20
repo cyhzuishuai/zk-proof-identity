@@ -15,6 +15,17 @@ export async function poseidonHash2(a: bigint, b: bigint): Promise<string> {
   return poseidon.F.toString(hash);
 }
 
+export async function poseidonHash4(
+  a: bigint,
+  b: bigint,
+  c: bigint,
+  d: bigint
+): Promise<string> {
+  const poseidon = await getPoseidon();
+  const hash = poseidon([a, b, c, d]);
+  return poseidon.F.toString(hash);
+}
+
 export async function computeCommitment(
   secret: bigint,
   salt: bigint

@@ -16,7 +16,10 @@ zkey/*.json
 !zkey/.gitkeep
 
 .env
+auth-service/.env
 deployments.local.json
+issuer-service/data/
+backend/data/
 circom/
 
 frontend/public/zk/*.wasm
